@@ -1,21 +1,22 @@
 const express = require('express');
 const router = express.Router();
-const verifyToken = require('../middleware/authMiddleware');
-const { addProperty, getLandlordProperties, getProperty, assignTenant, updateProperty } = require('../controllers/propertyController');
+const {
+      addProperty,
+      getLandlordProperties,
+      getProperty,
+      assignTenant,
+      updateProperty,
+} = require('../controllers/propertyController');
+const { verifyToken } = require('../middleware/authMiddleware');
 
-// Add a property (landlord only)
-router.post('/', verifyToken, addProperty);
+// Middleware to verify JWT token for all property routes
+router.use(verifyToken);
 
-// Get all properties for a landlord
-router.get('/', verifyToken, getLandlordProperties);
-
-// Get a single property
-router.get('/:id', verifyToken, getProperty);
-
-// Assign tenant to property
-router.put('/:id/assign-tenant', verifyToken, assignTenant);
-
-// Update property
-router.put('/:id', verifyToken, updateProperty);
+// Property API Endpoints
+router.post('/', addProperty);
+router.get('/', getLandlordProperties);
+router.get('/:id', getProperty);
+router.put('/:id/assign', assignTenant);
+router.put('/:id', updateProperty);
 
 module.exports = router;

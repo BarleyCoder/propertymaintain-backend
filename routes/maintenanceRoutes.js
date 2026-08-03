@@ -1,21 +1,23 @@
 const express = require('express');
 const router = express.Router();
-const verifyToken = require('../middleware/authMiddleware');
-const { submitRequest, getTenantRequests, getLandlordRequests, getRequest, updateRequestStatus } = require('../controllers/maintenanceController');
+const {
+  submitRequest,
+  getTenantRequests,
+  getLandlordRequests,
+  getRequest,
+  updateRequestStatus,
+  assignTechnician, // <--- Imported from maintenanceController
+} = require('../controllers/maintenanceController');
 
-// Submit a maintenance request (tenant)
-router.post('/', verifyToken, submitRequest);
+const { verifyToken } = require('../middleware/authMiddleware');
 
-// Get all requests for a tenant
-router.get('/tenant', verifyToken, getTenantRequests);
+router.use(verifyToken);
 
-// Get all requests for a landlord
-router.get('/landlord', verifyToken, getLandlordRequests);
-
-// Get a single request
-router.get('/:id', verifyToken, getRequest);
-
-// Update request status (landlord approves or rejects)
-router.put('/:id/status', verifyToken, updateRequestStatus);
+router.post('/', submitRequest);
+router.get('/tenant', getTenantRequests);
+router.get('/landlord', getLandlordRequests);
+router.get('/:id', getRequest);
+router.put('/:id/status', updateRequestStatus);
+router.put('/:id/assign-technician', assignTechnician); // <--- Route endpoint
 
 module.exports = router;

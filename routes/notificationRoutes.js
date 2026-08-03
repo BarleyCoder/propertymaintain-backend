@@ -1,18 +1,14 @@
 const express = require('express');
 const router = express.Router();
-const verifyToken = require('../middleware/authMiddleware');
-const { getNotifications, markAsRead, markAllAsRead, deleteNotification } = require('../controllers/notificationController');
+const {
+      getUserNotifications,
+      markAsRead,
+} = require('../controllers/notificationController');
+const { verifyToken } = require('../middleware/authMiddleware');
 
-// Get all notifications for a user
-router.get('/', verifyToken, getNotifications);
+router.use(verifyToken);
 
-// Mark a notification as read
-router.put('/:id/read', verifyToken, markAsRead);
-
-// Mark all notifications as read
-router.put('/read-all', verifyToken, markAllAsRead);
-
-// Delete a notification
-router.delete('/:id', verifyToken, deleteNotification);
+router.get('/', getUserNotifications);
+router.put('/:id/read', markAsRead);
 
 module.exports = router;

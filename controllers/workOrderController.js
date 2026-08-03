@@ -1,119 +1,169 @@
-const db = require('../config/db');
+const WorkOrder = require('../models/WorkOrder');
+const MaintenanceRequest = require('../models/MaintenanceRequest');
+const { createNotification } = require('./notificationController');
 
-// CREATE WORK ORDER (landlord assigns technician)
-const createWorkOrder = (req, res) => {
-    const { request_id, technician_id, scheduled_date, notes } = req.body;
-    const assigned_by = req.user.id;
+// 1. CREATE WORK ORDER (landlord assigns technician)
+const createWorkOrder = async (req, res) => {
+    try {
+        const { request_id, requestId, technician_id, technicianId, scheduled_date, scheduledDate, notes } = req.body;
+        const assigned_by = req.user.id || req.user._id;
 
-    console.log('Creating work order with:', { request_id, technician_id, assigned_by, scheduled_date, notes });
+        const targetRequestId = requestId || request_id;
+        const targetTechnicianId = technicianId || technician_id;
 
-    const updateRequest = 'UPDATE maintenance_requests SET status = ? WHERE id = ?';
-    db.query(updateRequest, ['in_progress', request_id], (err) => {
-        if (err) {
-            console.log('Error updating request:', err.message);
-            return res.status(500).json({ message: 'Error updating request status', error: err.message });
+        if (!targetRequestId || !targetTechnicianId) {
+            return res.status(400).json({ message: 'Request ID and Technician ID are required' });
         }
 
-        const sql = 'INSERT INTO work_orders (request_id, technician_id, assigned_by, scheduled_date, notes) VALUES (?, ?, ?, ?, ?)';
-        db.query(sql, [request_id, technician_id, assigned_by, scheduled_date, notes], (err, result) => {
-            if (err) {
-                console.log('Error creating work order:', err.message);
-                return res.status(500).json({ message: 'Error creating work order', error: err.message });
-            }
-            res.status(201).json({ message: 'Work order created successfully', workOrderId: result.insertId });
+        // Update maintenance request status to 'In Progress'
+        const request = await MaintenanceRequest.findByIdAndUpdate(
+            targetRequestId,
+            { status: 'In Progress' },
+            { new: true }
+        );
+
+        if (!request) {
+            return res.status(404).json({ message: 'Maintenance request not found' });
+        }
+
+        // Create the work order
+        const workOrder = await WorkOrder.create({
+            request: targetRequestId,
+            technician: targetTechnicianId,
+            assignedBy: assigned_by,
+            scheduledDate: scheduledDate || scheduled_date,
+            notes,
+            status: 'assigned',
         });
-    });
-};
 
-// GET ALL WORK ORDERS FOR A LANDLORD
-const getLandlordWorkOrders = (req, res) => {
-      const landlord_id = req.user.id;
+        // Notify technician
+        if (typeof createNotification === 'function') {
+            await createNotification(
+                targetTechnicianId,
+                'You have been assigned a new work order.'
+            );
+        }
 
-      const sql = `SELECT wo.*, mr.category, mr.description, mr.priority,
-                  p.name as property_name,
-                  u.full_name as technician_name,
-                  t.full_name as tenant_name
-                  FROM work_orders wo
-                  JOIN maintenance_requests mr ON wo.request_id = mr.id
-                  JOIN properties p ON mr.property_id = p.id
-                  JOIN users u ON wo.technician_id = u.id
-                  JOIN users t ON mr.tenant_id = t.id
-                  WHERE wo.assigned_by = ?`;
-      db.query(sql, [landlord_id], (err, results) => {
-            if (err) return res.status(500).json({ message: 'Error fetching work orders' });
-            res.status(200).json({ workOrders: results });
-      });
-};
-
-// GET ALL WORK ORDERS FOR A TECHNICIAN
-const getTechnicianWorkOrders = (req, res) => {
-      const technician_id = req.user.id;
-
-      const sql = `SELECT wo.*, mr.category, mr.description, mr.priority,
-                  p.name as property_name, p.address as property_address,
-                  t.full_name as tenant_name
-                  FROM work_orders wo
-                  JOIN maintenance_requests mr ON wo.request_id = mr.id
-                  JOIN properties p ON mr.property_id = p.id
-                  JOIN users t ON mr.tenant_id = t.id
-                  WHERE wo.technician_id = ?`;
-      db.query(sql, [technician_id], (err, results) => {
-            if (err) return res.status(500).json({ message: 'Error fetching work orders' });
-            res.status(200).json({ workOrders: results });
-      });
-};
-
-// GET SINGLE WORK ORDER
-const getWorkOrder = (req, res) => {
-      const { id } = req.params;
-
-      const sql = `SELECT wo.*, mr.category, mr.description, mr.priority,
-                  p.name as property_name,
-                  u.full_name as technician_name
-                  FROM work_orders wo
-                  JOIN maintenance_requests mr ON wo.request_id = mr.id
-                  JOIN properties p ON mr.property_id = p.id
-                  JOIN users u ON wo.technician_id = u.id
-                  WHERE wo.id = ?`;
-      db.query(sql, [id], (err, results) => {
-            if (err) return res.status(500).json({ message: 'Error fetching work order' });
-            if (results.length === 0) return res.status(404).json({ message: 'Work order not found' });
-            res.status(200).json({ workOrder: results[0] });
-      });
-};
-
-// UPDATE WORK ORDER STATUS (technician updates progress)
-const updateWorkOrderStatus = (req, res) => {
-      const { status, comment, proof_image_url } = req.body;
-      const { id } = req.params;
-      const updated_by = req.user.id;
-
-    // Update work order status
-      const updateSql = 'UPDATE work_orders SET status = ? WHERE id = ?';
-      db.query(updateSql, [status, id], (err) => {
-            if (err) return res.status(500).json({ message: 'Error updating work order' });
-
-        // Add update log
-            const logSql = 'INSERT INTO work_order_updates (work_order_id, updated_by, status_update, comment, proof_image_url) VALUES (?, ?, ?, ?, ?)';
-            db.query(logSql, [id, updated_by, status, comment, proof_image_url], (err) => {
-            if (err) return res.status(500).json({ message: 'Error logging update' });
-
-            // If completed update maintenance request status too
-            if (status === 'completed') {
-    const getRequestSql = 'SELECT request_id FROM work_orders WHERE id = ?';
-    db.query(getRequestSql, [id], (err, rows) => {
-        if (err) return res.status(500).json({ message: 'Error finding request' });
-        const request_id = rows[0].request_id;
-        const completeSql = 'UPDATE maintenance_requests SET status = ? WHERE id = ?';
-        db.query(completeSql, ['completed', request_id], (err) => {
-            if (err) return res.status(500).json({ message: 'Error completing request' });
+        res.status(201).json({
+            message: 'Work order created successfully',
+            workOrderId: workOrder._id,
+            workOrder,
         });
-    });
-}
-
-            res.status(200).json({ message: 'Work order updated successfully' });
-            });
-      });
+    } catch (error) {
+        console.error('Error creating work order:', error.message);
+        res.status(500).json({ message: 'Error creating work order', error: error.message });
+    }
 };
 
-module.exports = { createWorkOrder, getLandlordWorkOrders, getTechnicianWorkOrders, getWorkOrder, updateWorkOrderStatus };
+// 2. GET ALL WORK ORDERS FOR A LANDLORD
+const getLandlordWorkOrders = async (req, res) => {
+    try {
+        const landlord_id = req.user.id || req.user._id;
+
+        const workOrders = await WorkOrder.find({ assignedBy: landlord_id })
+            .populate({
+                path: 'request',
+                populate: { path: 'tenant', select: 'fullName email phone propertyAddress' }
+            })
+            .populate('technician', 'fullName email phone')
+            .sort({ createdAt: -1 });
+
+        res.status(200).json({ workOrders });
+    } catch (error) {
+        console.error('Get Landlord Work Orders Error:', error.message);
+        res.status(500).json({ message: 'Error fetching work orders', error: error.message });
+    }
+};
+
+// 3. GET ALL WORK ORDERS FOR A TECHNICIAN
+const getTechnicianWorkOrders = async (req, res) => {
+    try {
+        const technician_id = req.user.id || req.user._id;
+
+        const workOrders = await WorkOrder.find({ technician: technician_id })
+            .populate({
+                path: 'request',
+                populate: { path: 'tenant', select: 'fullName email phone propertyAddress' }
+            })
+            .populate('assignedBy', 'fullName email phone')
+            .sort({ createdAt: -1 });
+
+        res.status(200).json({ workOrders });
+    } catch (error) {
+        console.error('Get Technician Work Orders Error:', error.message);
+        res.status(500).json({ message: 'Error fetching work orders', error: error.message });
+    }
+};
+
+// 4. GET SINGLE WORK ORDER
+const getWorkOrder = async (req, res) => {
+    try {
+        const { id } = req.params;
+
+        const workOrder = await WorkOrder.findById(id)
+            .populate({
+                path: 'request',
+                populate: { path: 'tenant', select: 'fullName email phone propertyAddress' }
+            })
+            .populate('technician', 'fullName email phone')
+            .populate('assignedBy', 'fullName email phone');
+
+        if (!workOrder) {
+            return res.status(404).json({ message: 'Work order not found' });
+        }
+
+        res.status(200).json({ workOrder });
+    } catch (error) {
+        console.error('Get Work Order Error:', error.message);
+        res.status(500).json({ message: 'Error fetching work order', error: error.message });
+    }
+};
+
+// 5. UPDATE WORK ORDER STATUS (Technician updates progress)
+const updateWorkOrderStatus = async (req, res) => {
+    try {
+        const { status, comment, proof_image_url, proofImageUrl } = req.body;
+        const { id } = req.params;
+        const updated_by = req.user.id || req.user._id;
+
+        const workOrder = await WorkOrder.findById(id);
+
+        if (!workOrder) {
+            return res.status(404).json({ message: 'Work order not found' });
+        }
+
+        // Update main status
+        workOrder.status = status;
+
+        // Push new update into embedded updates array (replaces work_order_updates table!)
+        workOrder.updates.push({
+            updatedBy: updated_by,
+            statusUpdate: status,
+            comment: comment || '',
+            proofImageUrl: proofImageUrl || proof_image_url || '',
+        });
+
+        await workOrder.save();
+
+        // If marked as completed, update the parent maintenance request too
+        if (status.toLowerCase() === 'completed') {
+            await MaintenanceRequest.findByIdAndUpdate(workOrder.request, { status: 'Completed' });
+        }
+
+        res.status(200).json({
+            message: 'Work order updated successfully',
+            workOrder,
+        });
+    } catch (error) {
+        console.error('Update Work Order Error:', error.message);
+        res.status(500).json({ message: 'Error updating work order', error: error.message });
+    }
+};
+
+module.exports = {
+    createWorkOrder,
+    getLandlordWorkOrders,
+    getTechnicianWorkOrders,
+    getWorkOrder,
+    updateWorkOrderStatus,
+};
