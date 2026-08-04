@@ -4,8 +4,8 @@ const dotenv = require('dotenv');
 
 dotenv.config();
 
-// Import Database Connection
-const connectDB = require('./config/db');
+// Import MySQL / Sequelize Connection
+const db = require('./config/db');
 
 // Import Routes
 const authRoutes = require('./routes/authRoutes');
@@ -32,32 +32,26 @@ app.use('/api/reviews', reviewRoutes);
 
 // Health Check / Test Route
 app.get('/', (req, res) => {
-      res.json({ message: 'Property Maintenance API is running!' });
+    res.json({ message: 'Property Maintenance API is running with MySQL!' });
 });
 
 // Global 404 Route Handler
 app.use((req, res) => {
-      res.status(404).json({ message: 'Route not found' });
+    res.status(404).json({ message: 'Route not found' });
 });
 
 // Global Error Handler
 app.use((err, req, res, next) => {
-      console.error('Unhandled Server Error:', err.stack || err.message);
-      res.status(500).json({
-            message: 'Something went wrong on the server',
-            error: err.message
-      });
+    console.error('Unhandled Server Error:', err.stack || err.message);
+    res.status(500).json({
+        message: 'Something went wrong on the server',
+        error: err.message
+    });
 });
 
 const PORT = process.env.PORT || 5000;
 
-// Connect to MongoDB before starting the server
-connectDB()
-      .then(() => {
-            app.listen(PORT, () => {
-                  console.log(`Server is running on port ${PORT}`);
-            });
-      })
-      .catch((err) => {
-            console.error('Failed to connect to MongoDB on startup:', err.message);
-      });
+// Connect to MySQL and sync models before starting the server
+app.listen(PORT, () => {
+    console.log(`Server is running on port ${PORT}`);
+});

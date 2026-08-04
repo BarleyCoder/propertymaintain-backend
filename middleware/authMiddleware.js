@@ -2,7 +2,7 @@ const jwt = require('jsonwebtoken');
 
 const verifyToken = (req, res, next) => {
       const authHeader = req.headers['authorization'];
-
+      
       if (!authHeader) {
             return res.status(401).json({ message: 'Access denied. No token provided' });
       }
@@ -22,5 +22,4 @@ const verifyToken = (req, res, next) => {
       }
 };
 
-// Change this line to export an object:
-module.exports = { verifyToken };
+module.exports = verifyToken; 

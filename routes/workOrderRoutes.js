@@ -7,7 +7,7 @@ const {
       getWorkOrder,
       updateWorkOrderStatus,
 } = require('../controllers/workOrderController');
-const { verifyToken } = require('../middleware/authMiddleware'); // Adjust path to your auth middleware
+const verifyToken = require('../middleware/authMiddleware'); // Adjust path to your auth middleware
 
 // All routes require authentication
 router.use(verifyToken);

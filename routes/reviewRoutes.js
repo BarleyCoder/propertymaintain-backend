@@ -1,21 +1,15 @@
 const express = require('express');
 const router = express.Router();
-const {
-      createReview,
-      getLandlordReviews,
-      getReview,
-} = require('../controllers/reviewController');
-const { verifyToken } = require('../middleware/authMiddleware');
+const verifyToken = require('../middleware/authMiddleware');
+const { createReview, getLandlordReviews, getReview } = require('../controllers/reviewController');
 
-router.use(verifyToken);
+// Create a review (tenant)
+router.post('/', verifyToken, createReview);
 
-// Tenant creates review
-router.post('/', createReview);
+// Get all reviews for a landlord
+router.get('/landlord', verifyToken, getLandlordReviews);
 
-// Landlord gets all reviews for their work orders
-router.get('/landlord', getLandlordReviews);
-
-// Get specific review detail
-router.get('/:id', getReview);
+// Get a single review
+router.get('/:id', verifyToken, getReview);
 
 module.exports = router;
