@@ -1,62 +1,290 @@
-const db = require('../config/db');
+const { customAlphabet } = require('nanoid');
+const Property = require('../models/Property');
+const User = require('../models/User');
+const Notification = require('../models/Notification');
+const TenantPropertyJoinRequest = require('../models/TenantPropertyJoinRequest');
+const PropertyAccess = require('../models/PropertyAccess');
 
-// ADD PROPERTY
-const addProperty = (req, res) => {
-      const { name, address, state, property_type } = req.body;
-      const landlord_id = req.user.id;
+const generatePropertyCode = customAlphabet('ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', 6);
 
-      const sql = 'INSERT INTO properties (landlord_id, name, address, state, property_type) VALUES (?, ?, ?, ?, ?)';
-      db.query(sql, [landlord_id, name, address, state, property_type], (err, result) => {
-            if (err) return res.status(500).json({ message: 'Error adding property' });
-            res.status(201).json({ message: 'Property added successfully', propertyId: result.insertId });
-      });
+const buildPropertyCode = () => `PROP-${generatePropertyCode()}`;
+
+const addProperty = async (req, res) => {
+    try {
+        if (req.user.role !== 'landlord') {
+            return res.status(403).json({ message: 'Only landlords can create properties' });
+        }
+
+        const landlordId = req.user.id;
+        const { name, property_type, address, city, state, country, bedrooms, bathrooms, description, postal_code } = req.body;
+
+        if (!name || !property_type || !address || !city || !state || bedrooms === undefined || bathrooms === undefined) {
+            return res.status(400).json({ message: 'Name, property type, address, city, state, bedrooms and bathrooms are required' });
+        }
+
+        let propertyCode;
+        let unique = false;
+        while (!unique) {
+            propertyCode = buildPropertyCode();
+            const existing = await Property.findOne({ propertyCode });
+            if (!existing) unique = true;
+        }
+
+        const property = await Property.create({
+            landlordId,
+            name: name.trim(),
+            propertyType: property_type.trim(),
+            address: address.trim(),
+            city: city.trim(),
+            state: state.trim(),
+            country: country?.trim() || '',
+            bedrooms: Number(bedrooms),
+            bathrooms: Number(bathrooms),
+            description: description?.trim(),
+            postalCode: postal_code?.trim(),
+            propertyCode,
+            status: 'available'
+        });
+
+        res.status(201).json({ message: 'Property added successfully', property });
+    } catch (err) {
+        console.error('Add property error:', err);
+        res.status(500).json({ message: 'Server error', error: err.message });
+    }
 };
 
-// GET ALL PROPERTIES FOR A LANDLORD
-const getLandlordProperties = (req, res) => {
-      const landlord_id = req.user.id;
-
-    const sql = 'SELECT * FROM properties WHERE landlord_id = ?';
-      db.query(sql, [landlord_id], (err, results) => {
-            if (err) return res.status(500).json({ message: 'Error fetching properties' });
-            res.status(200).json({ properties: results });
-      });
+const getLandlordProperties = async (req, res) => {
+    try {
+        const landlordId = req.user.id;
+        const properties = await Property.find({ landlordId }).populate('tenantId', 'full_name email phone_number');
+        res.status(200).json({ properties });
+    } catch (err) {
+        console.error('Get landlord properties error:', err);
+        res.status(500).json({ message: 'Server error', error: err.message });
+    }
 };
 
-// GET SINGLE PROPERTY
-const getProperty = (req, res) => {
-      const { id } = req.params;
-
-    const sql = 'SELECT * FROM properties WHERE id = ?';
-      db.query(sql, [id], (err, results) => {
-            if (err) return res.status(500).json({ message: 'Error fetching property' });
-            if (results.length === 0) return res.status(404).json({ message: 'Property not found' });
-            res.status(200).json({ property: results[0] });
-      });
+const getProperty = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const property = await Property.findById(id).populate('landlordId', 'full_name email').populate('tenantId', 'full_name email');
+        if (!property) return res.status(404).json({ message: 'Property not found' });
+        res.status(200).json({ property });
+    } catch (err) {
+        console.error('Get property error:', err);
+        res.status(500).json({ message: 'Server error', error: err.message });
+    }
 };
 
-// ASSIGN TENANT TO PROPERTY
-const assignTenant = (req, res) => {
-      const { tenant_id } = req.body;
-      const { id } = req.params;
+const assignTenant = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { tenant_id } = req.body;
 
-      const sql = 'UPDATE properties SET tenant_id = ?, status = ? WHERE id = ?';
-      db.query(sql, [tenant_id, "occupied", id], (err, result) => {
-            if (err) return res.status(500).json({ message: 'Error assigning tenant' });
-            res.status(200).json({ message: 'Tenant assigned successfully' });
-      });
+        const property = await Property.findById(id);
+        if (!property) return res.status(404).json({ message: 'Property not found' });
+
+        const tenant = await User.findById(tenant_id);
+        if (!tenant || tenant.role !== 'tenant') {
+            return res.status(400).json({ message: 'Valid tenant is required' });
+        }
+
+        property.tenantId = tenant._id;
+        property.status = 'occupied';
+        await property.save();
+
+        res.status(200).json({ message: 'Tenant assigned successfully', property });
+    } catch (err) {
+        console.error('Assign tenant error:', err);
+        res.status(500).json({ message: 'Server error', error: err.message });
+    }
 };
 
-// UPDATE PROPERTY
-const updateProperty = (req, res) => {
-      const { name, address, state, property_type } = req.body;
-      const { id } = req.params;
+const createJoinRequest = async (req, res) => {
+    try {
+        const tenantId = req.user.id;
+        const { property_code } = req.body;
 
-      const sql = 'UPDATE properties SET name = ?, address = ?, state = ?, property_type = ? WHERE id = ?';
-      db.query(sql, [name, address, state, property_type, id], (err, result) => {
-            if (err) return res.status(500).json({ message: 'Error updating property' });
-            res.status(200).json({ message: 'Property updated successfully' });
-      });
+        if (!property_code) {
+            return res.status(400).json({ message: 'Property code is required' });
+        }
+
+        const property = await Property.findOne({ propertyCode: property_code.trim().toUpperCase() });
+        if (!property) {
+            return res.status(404).json({ message: 'Invalid property code. Please check the code and try again.' });
+        }
+
+        // Check if tenant already has approved access to this property
+        const approvedAccess = await PropertyAccess.findOne({
+            tenantId,
+            propertyId: property._id,
+            status: 'approved'
+        });
+        if (approvedAccess) {
+            return res.status(400).json({ message: 'You already have access to this property.' });
+        }
+
+        // Check if tenant already has a pending request for this property
+        const pendingRequest = await PropertyAccess.findOne({
+            tenantId,
+            propertyId: property._id,
+            status: 'pending'
+        });
+        if (pendingRequest) {
+            return res.status(400).json({ message: 'Your request for this property is already pending.' });
+        }
+
+        // Create PropertyAccess record (this replaces the old TenantPropertyJoinRequest logic)
+        const propertyAccess = await PropertyAccess.create({
+            tenantId,
+            propertyId: property._id,
+            status: 'pending'
+        });
+
+        await Notification.create({
+            userId: property.landlordId,
+            message: `New property join request for ${property.name} (${property.propertyCode}) from tenant ${req.user.full_name || 'a tenant'}`
+        });
+
+        res.status(201).json({
+            message: 'Property access request submitted successfully. Waiting for landlord approval.',
+            propertyAccess
+        });
+    } catch (err) {
+        console.error('Create join request error:', err);
+        res.status(500).json({ message: 'Server error', error: err.message });
+    }
 };
 
-module.exports = { addProperty, getLandlordProperties, getProperty, assignTenant, updateProperty };
+const getTenantJoinRequests = async (req, res) => {
+    try {
+        const tenantId = req.user.id;
+        const requests = await PropertyAccess.find({ tenantId })
+            .populate('propertyId', 'name address propertyCode landlordId')
+            .sort({ requestedAt: -1 });
+        res.status(200).json({ requests });
+    } catch (err) {
+        console.error('Get tenant join requests error:', err);
+        res.status(500).json({ message: 'Server error', error: err.message });
+    }
+};
+
+const getLandlordJoinRequests = async (req, res) => {
+    try {
+        const landlordId = req.user.id;
+        const properties = await Property.find({ landlordId }).select('_id');
+        const propertyIds = properties.map((p) => p._id);
+
+        const requests = await PropertyAccess.find({ propertyId: { $in: propertyIds } })
+            .populate('tenantId', 'full_name email phone_number')
+            .populate('propertyId', 'name propertyCode')
+            .sort({ requestedAt: -1 });
+
+        res.status(200).json({ requests });
+    } catch (err) {
+        console.error('Get landlord join requests error:', err);
+        res.status(500).json({ message: 'Server error', error: err.message });
+    }
+};
+
+const updateJoinRequestStatus = async (req, res) => {
+    try {
+        const landlordId = req.user.id;
+        const { id } = req.params;
+        const { status } = req.body;
+
+        if (!['approved', 'rejected'].includes(status)) {
+            return res.status(400).json({ message: 'Invalid status' });
+        }
+
+        const request = await PropertyAccess.findById(id)
+            .populate('propertyId')
+            .populate('tenantId', 'full_name email');
+
+        if (!request) {
+            return res.status(404).json({ message: 'Join request not found' });
+        }
+
+        if (request.status !== 'pending') {
+            return res.status(400).json({ message: 'Only pending join requests can be updated' });
+        }
+
+        if (request.propertyId.landlordId.toString() !== landlordId) {
+            return res.status(403).json({ message: 'You are not authorized to update this join request' });
+        }
+
+        if (status === 'approved') {
+            request.approvedAt = Date.now();
+            request.approvedBy = landlordId;
+        } else if (status === 'rejected') {
+            request.rejectedAt = Date.now();
+            request.rejectedBy = landlordId;
+        }
+
+        request.status = status;
+        await request.save();
+
+        await Notification.create({
+            userId: request.tenantId._id,
+            message: status === 'approved'
+                ? `You have been successfully added to ${request.propertyId.name}.`
+                : `Your request to join ${request.propertyId.name} was rejected.`
+        });
+
+        res.status(200).json({ message: `Join request ${status} successfully`, request });
+    } catch (err) {
+        console.error('Update join request status error:', err);
+        res.status(500).json({ message: 'Server error', error: err.message });
+    }
+};
+
+const updateProperty = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { name, address, state, property_type } = req.body;
+
+        const property = await Property.findById(id);
+        if (!property) return res.status(404).json({ message: 'Property not found' });
+
+        if (name) property.name = name.trim();
+        if (address) property.address = address.trim();
+        if (state) property.state = state.trim();
+        if (property_type) property.propertyType = property_type.trim();
+
+        await property.save();
+        res.status(200).json({ message: 'Property updated successfully', property });
+    } catch (err) {
+        console.error('Update property error:', err);
+        res.status(500).json({ message: 'Server error', error: err.message });
+    }
+};
+
+const getTenantAccessibleProperties = async (req, res) => {
+    try {
+        const tenantId = req.user.id;
+        const approvedAccess = await PropertyAccess.find({
+            tenantId,
+            status: 'approved'
+        }).populate('propertyId');
+
+        const properties = approvedAccess.map(access => access.propertyId);
+
+        res.status(200).json({ properties });
+    } catch (err) {
+        console.error('Get tenant accessible properties error:', err);
+        res.status(500).json({ message: 'Server error', error: err.message });
+    }
+};
+
+module.exports = {
+    addProperty,
+    getLandlordProperties,
+    getProperty,
+    assignTenant,
+    createJoinRequest,
+    getTenantJoinRequests,
+    getLandlordJoinRequests,
+    updateJoinRequestStatus,
+    updateProperty,
+    getTenantAccessibleProperties
+};

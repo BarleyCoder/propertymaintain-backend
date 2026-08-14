@@ -1,84 +1,178 @@
-const db = require('../config/db');
-const { createNotification } = require('./notificationController');
+const MaintenanceRequest = require('../models/MaintenanceRequest');
+const Property = require('../models/Property');
+const Notification = require('../models/Notification');
+const PropertyAccess = require('../models/PropertyAccess');
+const { validateImageFile, uploadImage } = require('../utils/uploadService');
 
-// SUBMIT MAINTENANCE REQUEST
-const submitRequest = (req, res) => {
-      const { property_id, category, description, priority } = req.body;
-      const tenant_id = req.user.id;
+const submitRequest = async (req, res) => {
+    try {
+        const tenantId = req.user.id;
+        const { property_id, category, description, priority, images } = req.body;
 
-      const sql = 'INSERT INTO maintenance_requests (tenant_id, property_id, category, description, priority) VALUES (?, ?, ?, ?, ?)';
-      db.query(sql, [tenant_id, property_id, category, description, priority], (err, result) => {
-            if (err) return res.status(500).json({ message: 'Error submitting request' });
-            res.status(201).json({ message: 'Maintenance request submitted successfully', requestId: result.insertId });
-      });
+        if (!category || !description || !priority) {
+            return res.status(400).json({ message: 'Category, description, and priority are required' });
+        }
+
+        if (!property_id) {
+            return res.status(400).json({ message: 'Property ID is required' });
+        }
+
+        // Check if tenant has approved access to this property
+        const propertyAccess = await PropertyAccess.findOne({
+            tenantId,
+            propertyId: property_id,
+            status: 'approved'
+        });
+
+        if (!propertyAccess) {
+            return res.status(403).json({ message: 'You do not have access to this property' });
+        }
+
+        const property = await Property.findById(property_id);
+        if (!property) {
+            return res.status(400).json({ message: 'Property not found' });
+        }
+
+        const request = await MaintenanceRequest.create({
+            tenantId,
+            propertyId: property._id,
+            category,
+            description: description.trim(),
+            priority,
+            status: 'pending',
+            images: Array.isArray(images) ? images : []
+        });
+
+        await Notification.create({
+            userId: property.landlordId,
+            message: `New maintenance request from ${req.user.full_name || 'a tenant'} for ${category}`
+        });
+
+        res.status(201).json({ message: 'Maintenance request submitted successfully', request });
+    } catch (err) {
+        console.error('Submit request error:', err);
+        res.status(500).json({ message: 'Server error', error: err.message });
+    }
 };
 
-// GET ALL REQUESTS FOR A TENANT
-const getTenantRequests = (req, res) => {
-      const tenant_id = req.user.id;
-
-      const sql = `SELECT mr.*, p.name as property_name 
-                  FROM maintenance_requests mr 
-                  JOIN properties p ON mr.property_id = p.id 
-                  WHERE mr.tenant_id = ?`;
-      db.query(sql, [tenant_id], (err, results) => {
-            if (err) return res.status(500).json({ message: 'Error fetching requests' });
-            res.status(200).json({ requests: results });
-      });
+const getTenantRequests = async (req, res) => {
+    try {
+        const tenantId = req.user.id;
+        const requests = await MaintenanceRequest.find({ tenantId })
+            .populate('propertyId', 'name address propertyCode')
+            .sort({ createdAt: -1 });
+        res.status(200).json({ requests });
+    } catch (err) {
+        console.error('Get tenant requests error:', err);
+        res.status(500).json({ message: 'Server error', error: err.message });
+    }
 };
 
-// GET ALL REQUESTS FOR A LANDLORD
-const getLandlordRequests = (req, res) => {
-      const landlord_id = req.user.id;
+const getLandlordRequests = async (req, res) => {
+    try {
+        const landlordId = req.user.id;
+        const properties = await Property.find({ landlordId }).select('_id');
+        const propertyIds = properties.map((p) => p._id);
 
-      const sql = `SELECT mr.*, p.name as property_name, u.full_name as tenant_name 
-                  FROM maintenance_requests mr 
-                  JOIN properties p ON mr.property_id = p.id 
-                  JOIN users u ON mr.tenant_id = u.id 
-                  WHERE p.landlord_id = ?`;
-      db.query(sql, [landlord_id], (err, results) => {
-            if (err) return res.status(500).json({ message: 'Error fetching requests' });
-            res.status(200).json({ requests: results });
-      });
+        const requests = await MaintenanceRequest.find({ propertyId: { $in: propertyIds } })
+            .populate('propertyId', 'name propertyCode')
+            .populate('tenantId', 'full_name email phone_number')
+            .sort({ createdAt: -1 });
+
+        res.status(200).json({ requests });
+    } catch (err) {
+        console.error('Get landlord requests error:', err);
+        res.status(500).json({ message: 'Server error', error: err.message });
+    }
 };
 
-// GET SINGLE REQUEST
-const getRequest = (req, res) => {
-      const { id } = req.params;
+const getRequest = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const request = await MaintenanceRequest.findById(id)
+            .populate('propertyId', 'name address propertyCode')
+            .populate('tenantId', 'full_name email phone_number');
 
-      const sql = `SELECT mr.*, p.name as property_name, u.full_name as tenant_name 
-                  FROM maintenance_requests mr 
-                  JOIN properties p ON mr.property_id = p.id 
-                  JOIN users u ON mr.tenant_id = u.id 
-                  WHERE mr.id = ?`;
-      db.query(sql, [id], (err, results) => {
-            if (err) return res.status(500).json({ message: 'Error fetching request' });
-            if (results.length === 0) return res.status(404).json({ message: 'Request not found' });
-            res.status(200).json({ request: results[0] });
-      });
+        if (!request) return res.status(404).json({ message: 'Request not found' });
+        res.status(200).json({ request });
+    } catch (err) {
+        console.error('Get request error:', err);
+        res.status(500).json({ message: 'Server error', error: err.message });
+    }
 };
 
-// UPDATE REQUEST STATUS (landlord approves or rejects)
-const updateRequestStatus = (req, res) => {
-      const { status } = req.body;
-      const { id } = req.params;
+const updateRequestStatus = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { status } = req.body;
 
-      const sql = 'UPDATE maintenance_requests SET status = ? WHERE id = ?';
-      db.query(sql, [status, id], (err) => {
-            if (err) return res.status(500).json({ message: 'Error updating request' });
+        if (!['approved', 'rejected', 'in_progress', 'completed'].includes(status)) {
+            return res.status(400).json({ message: 'Invalid status' });
+        }
 
-        // Send notification to tenant
-            const getRequest = 'SELECT tenant_id FROM maintenance_requests WHERE id = ?';
-            db.query(getRequest, [id], (err, results) => {
-            if (err) return res.status(500).json({ message: 'Error fetching request' });
+        const request = await MaintenanceRequest.findById(id).populate('tenantId', 'full_name');
+        if (!request) return res.status(404).json({ message: 'Request not found' });
 
-            const tenant_id = results[0].tenant_id;
-            const message = `Your maintenance request has been ${status}`;
-            createNotification(tenant_id, message);
+        request.status = status;
+        await request.save();
 
-            res.status(200).json({ message: 'Request status updated successfully' });
-            });
-      });
+        await Notification.create({
+            userId: request.tenantId._id,
+            message: `Your maintenance request has been ${status}`
+        });
+
+        res.status(200).json({ message: 'Request status updated successfully', request });
+    } catch (err) {
+        console.error('Update request status error:', err);
+        res.status(500).json({ message: 'Server error', error: err.message });
+    }
 };
 
-module.exports = { submitRequest, getTenantRequests, getLandlordRequests, getRequest, updateRequestStatus };
+const uploadRequestImage = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const tenantId = req.user.id;
+
+        if (!req.file) {
+            return res.status(400).json({ message: 'No image file provided' });
+        }
+
+        // Validate file
+        const validation = validateImageFile(req.file);
+        if (!validation.valid) {
+            return res.status(400).json({ message: validation.error });
+        }
+
+        // Find maintenance request
+        const request = await MaintenanceRequest.findById(id);
+        if (!request) {
+            return res.status(404).json({ message: 'Maintenance request not found' });
+        }
+
+        // Verify tenant owns this request
+        if (String(request.tenantId) !== String(tenantId)) {
+            return res.status(403).json({ message: 'You are not authorized to upload images for this request' });
+        }
+
+        // Upload to Cloudinary
+        const uploadResult = await uploadImage(req.file, 'property-maintenance/requests');
+
+        // Add image to request
+        if (!request.images) {
+            request.images = [];
+        }
+        request.images.push(uploadResult);
+        await request.save();
+
+        res.status(200).json({ 
+            message: 'Image uploaded successfully', 
+            image: uploadResult,
+            request 
+        });
+    } catch (err) {
+        console.error('Upload request image error:', err);
+        res.status(500).json({ message: 'Error uploading image', error: err.message });
+    }
+};
+
+module.exports = { submitRequest, getTenantRequests, getLandlordRequests, getRequest, updateRequestStatus, uploadRequestImage };

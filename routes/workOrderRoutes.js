@@ -1,26 +1,30 @@
 const express = require('express');
 const router = express.Router();
+const verifyToken = require('../middleware/authMiddleware');
+const upload = require('../middleware/uploadMiddleware');
 const {
-      createWorkOrder,
-      getLandlordWorkOrders,
-      getTechnicianWorkOrders,
-      getWorkOrder,
-      updateWorkOrderStatus,
+    createWorkOrder,
+    getLandlordWorkOrders,
+    getTechnicianWorkOrders,
+    getWorkOrder,
+    startWorkOrder,
+    completeWorkOrder,
+    updateWorkOrderStatus,
+    getAvailableTechniciansForRequest,
+    unableToCompleteWorkOrder,
+    uploadCompletionEvidence
 } = require('../controllers/workOrderController');
-const verifyToken = require('../middleware/authMiddleware'); // Adjust path to your auth middleware
 
-// All routes require authentication
 router.use(verifyToken);
-
-// Landlord creates work order
 router.post('/', createWorkOrder);
-
-// Fetch work orders by role
 router.get('/landlord', getLandlordWorkOrders);
 router.get('/technician', getTechnicianWorkOrders);
-
-// Fetch single work order & update status
+router.get('/available/:requestId', getAvailableTechniciansForRequest);
+router.post('/:id/upload-evidence', upload.single('evidence'), uploadCompletionEvidence);
 router.get('/:id', getWorkOrder);
+router.patch('/:id/start', startWorkOrder);
+router.patch('/:id/complete', completeWorkOrder);
+router.patch('/:id/unable-to-complete', unableToCompleteWorkOrder);
 router.put('/:id/status', updateWorkOrderStatus);
 
 module.exports = router;
