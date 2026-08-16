@@ -403,4 +403,13 @@ const googleAuth = async (req, res) => {
     }
 };
 
-module.exports = { register, login, verifyEmail, resendVerification, getCurrentUser, googleAuth };
+module.exports = {
+    register,
+    login,
+    verifyEmail,
+    resendVerification,
+    getCurrentUser,
+    getProfile,
+    updateProfile,
+    googleAuth
+};
