@@ -12,7 +12,7 @@ const maintenanceRequestSchema = new mongoose.Schema({
     propertyId: { type: mongoose.Schema.Types.ObjectId, ref: 'Property', required: true },
     category: { type: String, required: true, enum: ['plumbing', 'electrical', 'carpentry', 'roofing', 'painting', 'other'] },
     description: { type: String, required: true, trim: true },
-    priority: { type: String, required: true, enum: ['low', 'medium', 'high', 'emergency'] },
+    priority: { type: String, required: true, enum: ['low', 'medium', 'high', 'emergency', 'urgent'] },
     status: { type: String, enum: ['pending', 'approved', 'rejected', 'in_progress', 'completed'], default: 'pending' },
     images: [maintenanceImageSchema],
     createdAt: { type: Date, default: Date.now }

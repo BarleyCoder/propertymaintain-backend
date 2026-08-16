@@ -7,10 +7,20 @@ const { validateImageFile, uploadImage } = require('../utils/uploadService');
 const submitRequest = async (req, res) => {
     try {
         const tenantId = req.user.id;
-        const { property_id, category, description, priority, images } = req.body;
+        let { property_id, category, description, priority, images } = req.body;
 
         if (!category || !description || !priority) {
             return res.status(400).json({ message: 'Category, description, and priority are required' });
+        }
+
+        priority = String(priority).trim().toLowerCase();
+        if (priority === 'urgent') {
+            priority = 'emergency';
+        }
+
+        const validPriorities = ['low', 'medium', 'high', 'emergency'];
+        if (!validPriorities.includes(priority)) {
+            return res.status(400).json({ message: 'Invalid priority value' });
         }
 
         if (!property_id) {
