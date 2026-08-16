@@ -12,6 +12,7 @@ const workOrderRoutes = require('./routes/workOrderRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const reviewRoutes = require('./routes/reviewRoutes');
 const technicianRoutes = require('./routes/technicianRoutes');
+const costRoutes = require('./routes/costRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 
 const app = express();
@@ -28,6 +29,7 @@ app.use('/api/workorders', workOrderRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/reviews', reviewRoutes);
 app.use('/api/technician', technicianRoutes);
+app.use('/api/costs', costRoutes);
 app.use('/api/admin', adminRoutes);
 
 app.get('/', (req, res) => {
