@@ -3,6 +3,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { OAuth2Client } = require('google-auth-library');
 const User = require('../models/User');
+const PropertyAccess = require('../models/PropertyAccess');
 const { sendVerificationEmail, sendWelcomeEmail } = require('../utils/emailService');
 
 const createVerificationToken = () => crypto.randomBytes(32).toString('hex');
@@ -189,6 +190,115 @@ const getCurrentUser = async (req, res) => {
         });
     } catch (err) {
         console.error('Get current user error:', err);
+        res.status(500).json({ message: 'Server error', error: err.message });
+    }
+};
+
+const getProfile = async (req, res) => {
+    try {
+        const user = await User.findById(req.user.id).select('-password -emailVerificationToken -emailVerificationExpires');
+        if (!user) {
+            return res.status(404).json({ message: 'User not found' });
+        }
+
+        const profile = {
+            id: user._id,
+            full_name: user.full_name,
+            email: user.email,
+            phone_number: user.phone_number || '',
+            role: user.role,
+            isEmailVerified: user.isEmailVerified,
+            authProvider: user.authProvider,
+            createdAt: user.createdAt
+        };
+
+        if (user.role === 'tenant') {
+            const approvedAccess = await PropertyAccess.find({ tenantId: req.user.id, status: 'approved' })
+                .populate('propertyId', 'name address city state country propertyCode landlordId')
+                .sort({ requestedAt: -1 });
+
+            const properties = approvedAccess
+                .map((access) => access.propertyId)
+                .filter(Boolean)
+                .map((property) => ({
+                    id: property._id,
+                    name: property.name,
+                    address: property.address,
+                    city: property.city,
+                    state: property.state,
+                    country: property.country,
+                    propertyCode: property.propertyCode,
+                    landlordId: property.landlordId
+                }));
+
+            profile.properties = properties;
+        }
+
+        res.status(200).json({ profile });
+    } catch (err) {
+        console.error('Get profile error:', err);
+        res.status(500).json({ message: 'Server error', error: err.message });
+    }
+};
+
+const updateProfile = async (req, res) => {
+    try {
+        const userId = req.user.id;
+        const user = await User.findById(userId);
+        if (!user) {
+            return res.status(404).json({ message: 'User not found' });
+        }
+
+        if (Object.prototype.hasOwnProperty.call(req.body, 'role')) {
+            return res.status(403).json({ message: 'Role cannot be changed from the profile page.' });
+        }
+
+        if (Object.prototype.hasOwnProperty.call(req.body, 'email')) {
+            return res.status(400).json({ message: 'Email address cannot be changed here.' });
+        }
+
+        const allowedFields = ['full_name', 'phone_number'];
+        const allowedUpdates = {};
+
+        for (const field of allowedFields) {
+            if (Object.prototype.hasOwnProperty.call(req.body, field)) {
+                const value = req.body[field];
+                if (field === 'full_name') {
+                    const trimmed = String(value || '').trim();
+                    if (!trimmed) {
+                        return res.status(400).json({ message: 'Full name is required.' });
+                    }
+                    allowedUpdates.full_name = trimmed;
+                }
+
+                if (field === 'phone_number') {
+                    allowedUpdates.phone_number = value === null || value === undefined || String(value).trim() === '' ? '' : String(value).trim();
+                }
+            }
+        }
+
+        if (Object.keys(allowedUpdates).length === 0) {
+            return res.status(400).json({ message: 'No valid profile fields were provided for update.' });
+        }
+
+        Object.assign(user, allowedUpdates);
+        await user.save();
+
+        res.status(200).json({
+            message: 'Profile updated successfully.',
+            profile: {
+                id: user._id,
+                full_name: user.full_name,
+                email: user.email,
+                phone_number: user.phone_number || '',
+                role: user.role,
+                isEmailVerified: user.isEmailVerified,
+                authProvider: user.authProvider,
+                createdAt: user.createdAt
+            }
+        });
+    } catch (err) {
+        console.error('Update profile error:', err);
         res.status(500).json({ message: 'Server error', error: err.message });
     }
 };
