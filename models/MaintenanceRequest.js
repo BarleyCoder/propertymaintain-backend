@@ -14,8 +14,7 @@ const maintenanceRequestSchema = new mongoose.Schema({
     description: { type: String, required: true, trim: true },
     priority: { type: String, required: true, enum: ['low', 'medium', 'high', 'emergency', 'urgent'] },
     status: { type: String, enum: ['pending', 'approved', 'rejected', 'in_progress', 'completed'], default: 'pending' },
-    images: [maintenanceImageSchema],
-    createdAt: { type: Date, default: Date.now }
-});
+    images: [maintenanceImageSchema]
+}, { timestamps: true });
 
 module.exports = mongoose.model('MaintenanceRequest', maintenanceRequestSchema);

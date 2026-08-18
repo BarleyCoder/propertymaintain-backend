@@ -1,14 +1,12 @@
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const { OAuth2Client } = require('google-auth-library');
 const User = require('../models/User');
 const PropertyAccess = require('../models/PropertyAccess');
 const { sendVerificationEmail, sendWelcomeEmail } = require('../utils/emailService');
 
 const createVerificationToken = () => crypto.randomBytes(32).toString('hex');
 const createJwt = (user) => jwt.sign({ id: user._id, role: user.role }, process.env.JWT_SECRET, { expiresIn: '24h' });
-const googleClient = process.env.GOOGLE_CLIENT_ID ? new OAuth2Client(process.env.GOOGLE_CLIENT_ID) : null;
 
 const allowedPublicRoles = ['tenant', 'landlord', 'technician'];
 
@@ -214,21 +212,36 @@ const getProfile = async (req, res) => {
 
         if (user.role === 'tenant') {
             const approvedAccess = await PropertyAccess.find({ tenantId: req.user.id, status: 'approved' })
-                .populate('propertyId', 'name address city state country propertyCode landlordId')
+                .populate({
+                    path: 'propertyId',
+                    select: 'name address city state country propertyCode landlordId bedrooms bathrooms propertyType status',
+                    populate: {
+                        path: 'landlordId',
+                        select: 'full_name email phone_number'
+                    }
+                })
                 .sort({ requestedAt: -1 });
 
             const properties = approvedAccess
-                .map((access) => access.propertyId)
-                .filter(Boolean)
-                .map((property) => ({
-                    id: property._id,
-                    name: property.name,
-                    address: property.address,
-                    city: property.city,
-                    state: property.state,
-                    country: property.country,
-                    propertyCode: property.propertyCode,
-                    landlordId: property.landlordId
+                .filter((access) => access.propertyId)
+                .map((access) => ({
+                    id: access.propertyId._id,
+                    name: access.propertyId.name,
+                    address: access.propertyId.address,
+                    city: access.propertyId.city,
+                    state: access.propertyId.state,
+                    country: access.propertyId.country,
+                    propertyCode: access.propertyId.propertyCode,
+                    bedrooms: access.propertyId.bedrooms,
+                    bathrooms: access.propertyId.bathrooms,
+                    propertyType: access.propertyId.propertyType,
+                    propertyStatus: access.propertyId.status,
+                    landlordId: access.propertyId.landlordId?._id,
+                    landlordName: access.propertyId.landlordId?.full_name || 'Unknown',
+                    landlordEmail: access.propertyId.landlordId?.email,
+                    landlordPhone: access.propertyId.landlordId?.phone_number,
+                    approvedAt: access.approvedAt,
+                    residenceStatus: access.status
                 }));
 
             profile.properties = properties;
@@ -303,106 +316,6 @@ const updateProfile = async (req, res) => {
     }
 };
 
-const googleAuth = async (req, res) => {
-    try {
-        const { credential, role } = req.body;
-
-        if (!credential) {
-            return res.status(400).json({ message: 'Google authentication was cancelled.' });
-        }
-
-        if (!process.env.GOOGLE_CLIENT_ID) {
-            return res.status(500).json({ message: 'Google authentication is not configured on the server.' });
-        }
-
-        if (!googleClient) {
-            return res.status(500).json({ message: 'Google authentication is not configured on the server.' });
-        }
-
-        const ticket = await googleClient.verifyIdToken({
-            idToken: credential,
-            audience: process.env.GOOGLE_CLIENT_ID
-        });
-
-        const payload = ticket.getPayload();
-        if (!payload?.email) {
-            return res.status(400).json({ message: 'Google account email is not available.' });
-        }
-
-        const email = payload.email.toLowerCase().trim();
-        const fullName = payload.name || payload.given_name || email;
-        const googleId = payload.sub;
-
-        let user = await User.findOne({ googleId });
-        if (!user) {
-            user = await User.findOne({ email });
-        }
-
-        if (user) {
-            user.full_name = user.full_name || fullName;
-            user.email = email;
-            user.isEmailVerified = true;
-            user.authProvider = user.authProvider === 'google' ? 'google' : 'google';
-            if (!user.googleId) {
-                user.googleId = googleId;
-            }
-            if (!user.password) {
-                user.password = undefined;
-            }
-            await user.save();
-
-            const token = createJwt(user);
-            return res.status(200).json({
-                message: 'Google authentication successful.',
-                token,
-                user: {
-                    id: user._id,
-                    full_name: user.full_name,
-                    email: user.email,
-                    phone_number: user.phone_number,
-                    role: user.role,
-                    isEmailVerified: user.isEmailVerified
-                }
-            });
-        }
-
-        if (!role || !allowedPublicRoles.includes(role)) {
-            return res.status(403).json({
-                message: 'Please choose how you will use Property Maintenance.',
-                requiresRoleSelection: true
-            });
-        }
-
-        const newUser = await User.create({
-            full_name: fullName,
-            email,
-            phone_number: '',
-            role,
-            authProvider: 'google',
-            googleId,
-            isEmailVerified: true
-        });
-
-        const token = createJwt(newUser);
-
-        res.status(201).json({
-            message: 'Google account created successfully.',
-            token,
-            user: {
-                id: newUser._id,
-                full_name: newUser.full_name,
-                email: newUser.email,
-                phone_number: newUser.phone_number,
-                role: newUser.role,
-                isEmailVerified: newUser.isEmailVerified
-            }
-        });
-    } catch (err) {
-        console.error('Google auth error:', err);
-        res.status(401).json({ message: 'Google authentication failed. Please try again.' });
-    }
-};
-
 module.exports = {
     register,
     login,
@@ -410,6 +323,5 @@ module.exports = {
     resendVerification,
     getCurrentUser,
     getProfile,
-    updateProfile,
-    googleAuth
+    updateProfile
 };

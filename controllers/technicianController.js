@@ -264,6 +264,7 @@ const getTechnicianHistoryForLandlord = async (req, res) => {
                 totalAssigned: entry.totalAssigned,
                 totalCompleted: entry.completed,
                 averageRating: profile?.averageRating ?? 0,
+                primarySpecialization: profile?.primarySpecialization || '',
                 specializations: profile?.specializations || [],
                 yearsOfExperience: profile?.yearsOfExperience || 0
             });

@@ -4,6 +4,7 @@ const MaintenanceRequest = require('../models/MaintenanceRequest');
 const WorkOrder = require('../models/WorkOrder');
 const TechnicianProfile = require('../models/TechnicianProfile');
 const Notification = require('../models/Notification');
+const PropertyAccess = require('../models/PropertyAccess');
 
 const getDashboardStats = async (req, res) => {
     try {
@@ -87,7 +88,21 @@ const getProperties = async (req, res) => {
             .populate('tenantId', 'full_name email')
             .sort({ createdAt: -1 });
 
-        res.status(200).json({ properties });
+        // Add tenant count for each property (count of approved PropertyAccess records)
+        const propertiesWithCounts = await Promise.all(
+            properties.map(async (property) => {
+                const tenantCount = await PropertyAccess.countDocuments({
+                    propertyId: property._id,
+                    status: 'approved'
+                });
+                return {
+                    ...property.toObject(),
+                    tenantCount
+                };
+            })
+        );
+
+        res.status(200).json({ properties: propertiesWithCounts });
     } catch (error) {
         console.error('Get properties error:', error);
         res.status(500).json({ message: 'Server error', error: error.message });

@@ -276,6 +276,105 @@ const getTenantAccessibleProperties = async (req, res) => {
     }
 };
 
+const getLandlordApprovedTenants = async (req, res) => {
+    try {
+        const landlordId = req.user.id;
+        
+        // Get all properties owned by this landlord
+        const properties = await Property.find({ landlordId }).select('_id');
+        const propertyIds = properties.map((p) => p._id);
+
+        // Get all approved PropertyAccess records for these properties
+        const approvedTenants = await PropertyAccess.find({
+            propertyId: { $in: propertyIds },
+            status: 'approved'
+        })
+            .populate('tenantId', 'full_name email phone_number')
+            .populate('propertyId', 'name propertyCode')
+            .sort({ approvedAt: -1 });
+
+        res.status(200).json({ approvedTenants });
+    } catch (err) {
+        console.error('Get landlord approved tenants error:', err);
+        res.status(500).json({ message: 'Server error', error: err.message });
+    }
+};
+
+const updateLandlordTenant = async (req, res) => {
+    try {
+        const landlordId = req.user.id;
+        const { propertyId, tenantId } = req.params;
+
+        // Verify property exists and belongs to the landlord
+        const property = await Property.findById(propertyId);
+        if (!property) {
+            return res.status(404).json({ message: 'Property not found' });
+        }
+        if (property.landlordId.toString() !== landlordId) {
+            return res.status(403).json({ message: 'You do not own this property' });
+        }
+
+        // Verify approved PropertyAccess record exists
+        const propertyAccess = await PropertyAccess.findOne({
+            tenantId,
+            propertyId,
+            status: 'approved'
+        });
+        if (!propertyAccess) {
+            return res.status(403).json({ message: 'Tenant is not approved for this property' });
+        }
+
+        // Get the tenant user
+        const tenant = await User.findById(tenantId);
+        if (!tenant) {
+            return res.status(404).json({ message: 'Tenant not found' });
+        }
+
+        // Validate update fields
+        const allowedFields = ['full_name', 'phone_number'];
+        const allowedUpdates = {};
+
+        for (const field of allowedFields) {
+            if (Object.prototype.hasOwnProperty.call(req.body, field)) {
+                const value = req.body[field];
+                if (field === 'full_name') {
+                    const trimmed = String(value || '').trim();
+                    if (!trimmed) {
+                        return res.status(400).json({ message: 'Full name is required.' });
+                    }
+                    allowedUpdates.full_name = trimmed;
+                }
+
+                if (field === 'phone_number') {
+                    allowedUpdates.phone_number = value === null || value === undefined || String(value).trim() === '' ? '' : String(value).trim();
+                }
+            }
+        }
+
+        if (Object.keys(allowedUpdates).length === 0) {
+            return res.status(400).json({ message: 'No valid tenant fields were provided for update.' });
+        }
+
+        // Update tenant
+        Object.assign(tenant, allowedUpdates);
+        await tenant.save();
+
+        res.status(200).json({
+            message: 'Tenant updated successfully.',
+            tenant: {
+                id: tenant._id,
+                full_name: tenant.full_name,
+                email: tenant.email,
+                phone_number: tenant.phone_number || '',
+                role: tenant.role
+            }
+        });
+    } catch (err) {
+        console.error('Update landlord tenant error:', err);
+        res.status(500).json({ message: 'Server error', error: err.message });
+    }
+};
+
 module.exports = {
     addProperty,
     getLandlordProperties,
@@ -286,5 +385,7 @@ module.exports = {
     getLandlordJoinRequests,
     updateJoinRequestStatus,
     updateProperty,
-    getTenantAccessibleProperties
+    getTenantAccessibleProperties,
+    getLandlordApprovedTenants,
+    updateLandlordTenant
 };
