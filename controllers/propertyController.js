@@ -83,6 +83,9 @@ const assignTenant = async (req, res) => {
 
         const property = await Property.findById(id);
         if (!property) return res.status(404).json({ message: 'Property not found' });
+        if (property.landlordId.toString() !== req.user.id) {
+            return res.status(403).json({ message: 'You do not own this property' });
+        }
 
         const tenant = await User.findById(tenant_id);
         if (!tenant || tenant.role !== 'tenant') {
@@ -112,6 +115,15 @@ const createJoinRequest = async (req, res) => {
         const property = await Property.findOne({ propertyCode: property_code.trim().toUpperCase() });
         if (!property) {
             return res.status(404).json({ message: 'Invalid property code. Please check the code and try again.' });
+        }
+
+        // Check if tenant already has any active (pending or approved) access to ANY property
+        const activeAccess = await PropertyAccess.findOne({
+            tenantId,
+            status: { $in: ['pending', 'approved'] }
+        });
+        if (activeAccess) {
+            return res.status(400).json({ message: 'You already have an active property access request or approval. Please complete or cancel it before joining another property.' });
         }
 
         // Check if tenant already has approved access to this property
@@ -197,32 +209,42 @@ const updateJoinRequestStatus = async (req, res) => {
             return res.status(400).json({ message: 'Invalid status' });
         }
 
-        const request = await PropertyAccess.findById(id)
+        const pendingRequest = await PropertyAccess.findById(id)
+            .populate('propertyId')
+            .populate('tenantId', 'full_name email');
+
+        if (!pendingRequest) {
+            return res.status(404).json({ message: 'Join request not found' });
+        }
+
+        if (pendingRequest.status !== 'pending') {
+            return res.status(400).json({ message: 'Only pending join requests can be updated' });
+        }
+
+        if (pendingRequest.propertyId.landlordId.toString() !== landlordId) {
+            return res.status(403).json({ message: 'You are not authorized to update this join request' });
+        }
+
+        const update = { status };
+        if (status === 'approved') {
+            update.approvedAt = Date.now();
+            update.approvedBy = landlordId;
+        } else if (status === 'rejected') {
+            update.rejectedAt = Date.now();
+            update.rejectedBy = landlordId;
+        }
+
+        const request = await PropertyAccess.findOneAndUpdate(
+            { _id: id, status: 'pending' },
+            update,
+            { new: true }
+        )
             .populate('propertyId')
             .populate('tenantId', 'full_name email');
 
         if (!request) {
-            return res.status(404).json({ message: 'Join request not found' });
+            return res.status(409).json({ message: 'This join request has already been processed.' });
         }
-
-        if (request.status !== 'pending') {
-            return res.status(400).json({ message: 'Only pending join requests can be updated' });
-        }
-
-        if (request.propertyId.landlordId.toString() !== landlordId) {
-            return res.status(403).json({ message: 'You are not authorized to update this join request' });
-        }
-
-        if (status === 'approved') {
-            request.approvedAt = Date.now();
-            request.approvedBy = landlordId;
-        } else if (status === 'rejected') {
-            request.rejectedAt = Date.now();
-            request.rejectedBy = landlordId;
-        }
-
-        request.status = status;
-        await request.save();
 
         await Notification.create({
             userId: request.tenantId._id,
